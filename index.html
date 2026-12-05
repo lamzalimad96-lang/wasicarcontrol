@@ -711,6 +711,72 @@ async function usersClick(e) {
   } catch (err) { status("⚠️ Action impossible (" + ((err && err.code) || "erreur") + ")", true); }
 }
 
+/* ===== Notifications téléphone (Web Push) : alertes assurance / visite technique ===== */
+const npOK = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+const npB64 = x => { const p = "=".repeat((4 - x.length % 4) % 4), r = atob((x + p).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from(r, c => c.charCodeAt(0)); };
+async function npCall(method, body) {
+  const me = auth.currentUser; if (!me) throw "Session expirée : reconnectez-vous.";
+  const tok = await me.getIdToken();
+  let res, j = {};
+  try { res = await fetch("/api/push", { method, headers: { "Content-Type": "application/json", Authorization: "Bearer " + tok }, body: body ? JSON.stringify(body) : undefined }); j = await res.json().catch(() => ({})); }
+  catch (e) { throw "Serveur injoignable. Vérifiez votre connexion."; }
+  if (!res.ok) throw j.error || (res.status === 404 ? "Service indisponible : l’API /api/push n’est pas déployée (voir le README)." : "Erreur " + res.status);
+  return j;
+}
+const npSub = async () => { try { const reg = await navigator.serviceWorker.ready; return await reg.pushManager.getSubscription(); } catch (e) { return null; } };
+async function npEnable() {
+  const p = await Notification.requestPermission();
+  if (p !== "granted") throw "Notifications refusées : autorisez-les pour ce site dans les réglages du navigateur ou du téléphone.";
+  const { publicKey } = await npCall("GET");
+  const reg = await navigator.serviceWorker.ready;
+  const old = await reg.pushManager.getSubscription(); if (old) { try { await old.unsubscribe(); } catch (e) {} }
+  const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: npB64(publicKey) });
+  await npCall("POST", { action: "subscribe", subscription: sub.toJSON() });
+}
+async function npDisable() {
+  const sub = await npSub(); if (!sub) return;
+  const ep = sub.endpoint; try { await sub.unsubscribe(); } catch (e) {}
+  try { await npCall("POST", { action: "unsubscribe", endpoint: ep }); } catch (e) {}
+}
+function npOpen() {
+  injectCss();
+  const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent), standalone = (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || navigator.standalone;
+  const m = modal(`<h2 style="margin:0 0 8px;font-size:18px">🔔 Notifications</h2><div id="np-body" class="wcu-sub">Chargement…</div><div class="wcu-err" id="np-err"></div><div class="wcu-row" id="np-btns" style="margin-top:12px"></div>`);
+  const $ = id => m.querySelector("#" + id);
+  async function draw() {
+    const btns = $("np-btns"), body = $("np-body"), close = '<button class="wcu-btn g" data-c="1" style="flex:1">Fermer</button>';
+    if (!npOK()) {
+      body.textContent = isIos && !standalone ? "Sur iPhone / iPad : dans Safari, touchez Partager puis « Sur l’écran d’accueil », ouvrez l’application depuis l’icône créée, puis revenez ici pour activer les alertes." : "Ce navigateur ne gère pas les notifications. Utilisez Chrome, Edge, Firefox ou Safari (sur iPhone : application ajoutée à l’écran d’accueil).";
+      btns.innerHTML = close; return;
+    }
+    const sub = await npSub(), on = !!sub && Notification.permission === "granted";
+    body.innerHTML = on ? "✅ Les alertes sont <b>activées sur cet appareil</b>. Vous serez prévenu avant la fin de l’assurance et de la visite technique des véhicules, même application fermée."
+      : (Notification.permission === "denied" ? "⛔ Les notifications sont bloquées pour ce site. Autorisez-les dans les réglages du navigateur (cadenas à côté de l’adresse) puis réessayez."
+      : "Activez les alertes pour être prévenu sur cet appareil avant la fin de l’assurance ou de la visite technique d’un véhicule, même quand l’application est fermée.");
+    btns.innerHTML = close + (on ? '<button class="wcu-btn g" data-t="1" style="flex:1">Envoyer un test</button><button class="wcu-btn r" data-d="1" style="flex:1">Désactiver</button>' : '<button class="wcu-btn" data-e="1" style="flex:1">Activer</button>');
+  }
+  m.addEventListener("click", async e => {
+    const t = e.target; if (t.dataset.c) return m.remove();
+    if (!(t.dataset.e || t.dataset.d || t.dataset.t)) return;
+    $("np-err").textContent = ""; t.disabled = true;
+    try {
+      if (t.dataset.e) await npEnable();
+      if (t.dataset.d) await npDisable();
+      if (t.dataset.t) { await npCall("POST", { action: "test" }); status("🔔 Notification de test envoyée", true); }
+    } catch (x) { $("np-err").textContent = typeof x === "string" ? x : "Opération impossible (" + ((x && x.name) || "erreur") + ")."; }
+    draw();
+  });
+  draw();
+}
+function npMount() {
+  const b = document.getElementById("wc-bell");
+  if (!perm || !auth.currentUser) { if (b) b.remove(); return; }
+  if (b) return;
+  if (!document.getElementById("wc-bell-css")) { const st = document.createElement("style"); st.id = "wc-bell-css"; st.textContent = "#wc-bell{position:fixed;right:14px;bottom:14px;z-index:2147482000;width:46px;height:46px;border-radius:50%;border:0;cursor:pointer;font-size:21px;line-height:1;background:var(--wc-accent,#8d54ff);color:#fff;box-shadow:0 4px 14px rgba(0,0,0,.35)}@media(max-width:1023px){#wc-bell{bottom:86px}}"; document.head.appendChild(st); }
+  const nb = document.createElement("button"); nb.id = "wc-bell"; nb.type = "button"; nb.title = "Notifications"; nb.setAttribute("aria-label", "Notifications"); nb.textContent = "🔔"; nb.onclick = npOpen;
+  document.body.appendChild(nb);
+}
+
 /* ===== Section « Véhicules » : ajout, modification, suppression de la flotte ===== */
 const CATS = ["Citadine", "Compacte", "Berline", "SUV", "Premium"], FUELS = ["Diesel", "Essence", "Hybride"], TRANS = ["Manuelle", "Automatique"];
 const money = n => (Number(n) || 0).toLocaleString("fr-FR") + " MAD";
@@ -847,7 +913,7 @@ const DEFAULTS = {
 };
 const DEFAULT_ACCENT = "#8d54ff";
 let settings = clone(DEFAULTS), idleTimer = null, lastAct = Date.now();
-const mergeSettings = r => { const s = clone(DEFAULTS); if (!r) return s; ["agency", "prices"].forEach(k => { s[k] = { ...s[k], ...(r[k] || {}) }; }); if (Array.isArray(r.tiers)) s.tiers = r.tiers; if (Array.isArray(r.seasons)) s.seasons = r.seasons; if (typeof r.terms === "string") s.terms = r.terms; if (r.accent) s.accent = r.accent; if (r.idleMin != null) s.idleMin = +r.idleMin || 0; return s; };
+const mergeSettings = r => { const s = clone(DEFAULTS); if (!r) return s; ["agency", "prices"].forEach(k => { s[k] = { ...s[k], ...(r[k] || {}) }; }); if (Array.isArray(r.tiers)) s.tiers = r.tiers; if (Array.isArray(r.seasons)) s.seasons = r.seasons; if (typeof r.terms === "string") s.terms = r.terms; if (r.accent) s.accent = r.accent; if (r.idleMin != null) s.idleMin = +r.idleMin || 0; if (Array.isArray(r.remindDays)) s.remindDays = r.remindDays; return s; };
 
 /* ----- calculs de prix utilisés par l'application ----- */
 const addDays = (iso, n) => { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
@@ -1007,7 +1073,7 @@ function computeAlerts(L) {
     if (r.status === "terminee") { const p = payOf(L, r.id); if (p && remainOf(p) > 0) A.push(["o", `Paiement en attente (${fmtMAD(remainOf(p))}) : ${r.ref} · ${nameOfClient(L, r.clientId)}`]); }
   });
   (L.vehicles || []).filter(v => !v._stub).forEach(v => {
-    [["inspectionExpiry", "Visite technique"]].forEach(([k, lb]) => { if (v[k]) { const d = daysBetween(t, v[k]); if (d < 0) A.push(["r", `${lb} expirée depuis ${-d} j : ${vehLabel(v)}`]); else if (d <= 30) A.push(["o", `${lb} : échéance dans ${d} j (${fmtD(v[k])}) : ${vehLabel(v)}`]); } });
+    [["insuranceExpiry", "Assurance"], ["inspectionExpiry", "Visite technique"]].forEach(([k, lb]) => { if (v[k]) { const d = daysBetween(t, v[k]); if (d < 0) A.push(["r", `${lb} expirée depuis ${-d} j : ${vehLabel(v)}`]); else if (d <= 30) A.push(["o", `${lb} : échéance dans ${d} j (${fmtD(v[k])}) : ${vehLabel(v)}`]); } });
   });
   if (perm && perm.role === "admin" && Date.now() - lastBackup() > 30 * 864e5) A.push(["o", "Aucune sauvegarde de la base depuis plus de 30 jours : Paramètres, « Exporter toute la base »."]);
   conflictsOf(L).forEach(c => A.push(["r", `Double réservation : ${vehLabel(c[0])} (${c[1].ref} / ${c[2].ref})`]));
@@ -1120,7 +1186,8 @@ function renderSettings() {
   <div class="wcu-card"><b>Tarifs saisonniers</b><div class="wcu-sub">Majoration (+) ou réduction (−) sur le tarif journalier, chaque année.</div>${(s.seasons || []).map((t, i) => `<div style="margin-top:8px"><input type="text" data-se="name" data-i="${i}" value="${esc(t.name)}" placeholder="Nom (ex. Été)"><div class="wcu-row" style="margin-top:6px"><input type="text" data-se="from" data-i="${i}" value="${esc(t.from)}" placeholder="Du (MM-JJ)" style="flex:1"><input type="text" data-se="to" data-i="${i}" value="${esc(t.to)}" placeholder="Au (MM-JJ)" style="flex:1"><input type="number" data-se="percent" data-i="${i}" value="${esc(t.percent)}" placeholder="%" style="flex:1"><button class="wcu-btn r" data-s="delseason" data-i="${i}">×</button></div></div>`).join("")}<button class="wcu-btn g" data-s="addseason" style="margin-top:8px">＋ Ajouter une saison</button><div class="wcu-sub" style="margin-top:6px">Dates au format mois-jour, par exemple 07-01 pour le 1er juillet.</div></div>
   <div class="wcu-card"><b>Conditions générales du contrat</b><textarea id="s-terms" rows="6">${esc(s.terms)}</textarea></div>
   <div class="wcu-card"><b>Apparence et sécurité</b><label>Couleur principale</label><div class="wcu-row"><input type="color" id="s-accent" value="${esc(s.accent)}" style="width:70px;height:42px;padding:2px;flex:none"><button class="wcu-btn g" data-s="resetaccent">Couleur d’origine</button></div>
-  ${n("s-idle", "Déconnexion automatique après inactivité", s.idleMin, "minutes, 0 = jamais")}</div>${backupCard()}</div><div class="wcu-err" id="s-err"></div>`;
+  ${n("s-idle", "Déconnexion automatique après inactivité", s.idleMin, "minutes, 0 = jamais")}</div>
+  <div class="wcu-card"><b>🔔 Alertes d’échéance (assurance et visite technique)</b><div class="wcu-sub">Notification envoyée chaque matin (vers 8 h) lorsqu’il reste exactement ce nombre de jours avant la fin de l’assurance ou de la visite technique d’un véhicule. Exemple : « 30, 15, 5, 1, 0 » (0 = le jour même). Chaque utilisateur active les notifications sur son téléphone avec le bouton 🔔 en bas de l’écran.</div>${field("s-remind", "Jours avant l’échéance (séparés par des virgules)", (s.remindDays || [30, 15, 5, 1, 0]).join(", "))}</div>${backupCard()}</div><div class="wcu-err" id="s-err"></div>`;
 }
 const gv = id => (document.getElementById(id) || {}).value;
 function collectSettings() {
@@ -1131,6 +1198,7 @@ function collectSettings() {
   s.tiers = [...r.querySelectorAll("[data-t=days]")].map((el, i) => ({ days: +el.value || 0, percent: +r.querySelector(`[data-t=percent][data-i="${el.dataset.i}"]`).value || 0 })).filter(t => t.days > 0);
   s.seasons = [...r.querySelectorAll("[data-se=name]")].map(el => { const q = k => r.querySelector(`[data-se=${k}][data-i="${el.dataset.i}"]`).value; return { name: el.value, from: q("from").trim(), to: q("to").trim(), percent: +q("percent") || 0 }; }).filter(x => /^\d\d-\d\d$/.test(x.from) && /^\d\d-\d\d$/.test(x.to));
   s.terms = gv("s-terms") || ""; s.accent = gv("s-accent") || DEFAULT_ACCENT; s.idleMin = Math.max(0, n("s-idle", 0));
+  if (document.getElementById("s-remind")) { const d = [...new Set(String(gv("s-remind")).split(/[^\d]+/).filter(Boolean).map(Number).filter(x => x >= 0 && x <= 365))].sort((a, b) => b - a); s.remindDays = d.length ? d : [30, 15, 5, 1, 0]; }
   return s;
 }
 const syncSettingsDraft = () => { const r = document.getElementById("wc-settings-root"); if (r && r.querySelector("#s-name")) settings = collectSettings(); };
@@ -1267,6 +1335,7 @@ const mountExtras = () => {
 
 new MutationObserver(() => {
   mountExtras();
+  npMount();
   const vr = document.getElementById("wc-vehicles-root");
   if (vr && !vr.dataset.ok) { vr.dataset.ok = "1"; vr.onclick = vehiclesClick; vr.onchange = ev => { if (ev.target.id === "vi-file" && ev.target.files[0]) { const f = ev.target.files[0]; ev.target.value = ""; importVehicleFile(f).catch(() => status("⚠️ Fichier illisible : utilisez le modèle Excel", true)); } }; renderVehicles(); }
   const r = document.getElementById("wc-users-root");
