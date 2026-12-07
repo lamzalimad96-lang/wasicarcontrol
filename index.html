@@ -979,7 +979,7 @@ function renderClients() {
   const r = document.getElementById("wc-clients-root"); if (!r || focusedIn(r)) return; injectCss();
   const L = S0(), q = clientQuery.trim().toLowerCase();
   const rows = (L.clients || []).filter(c => !c._stub && (!q || (c.name + " " + c.phone + " " + c.idNumber).toLowerCase().includes(q))).sort((a, b) => a.name.localeCompare(b.name));
-  r.innerHTML = `<div class="wcu-h"><h1>Clients</h1><button class="wcu-btn" data-c="add">＋ Ajouter un client</button></div><div class="wcu-f"><input type="text" id="cl-q" placeholder="Rechercher un nom, un numéro…" value="${esc(clientQuery)}"></div><p class="wcu-sub" style="margin:8px 0 14px">${rows.length} client(s). Ajoutez un client ici ou depuis une nouvelle réservation.</p>` +
+  r.innerHTML = `<div class="wcu-h"><h1>Clients</h1><button class="wcu-btn" data-c="add">＋ Ajouter un client</button></div><div class="wcu-f"><input type="text" id="cl-q" placeholder="Rechercher un nom, un numéro…" value="${esc(clientQuery)}"></div><p class="wcu-sub" style="margin:8px 0 14px">${rows.length} client(s). Ajoutez un client ici ou depuis une nouvelle réservation. <span style="opacity:.55">[version suppression-clients 07/12]</span></p>` +
     (rows.map(c => {
       const res = (L.reservations || []).filter(x => x.clientId === c.id).sort((a, b) => b.startDate.localeCompare(a.startDate)), total = res.filter(x => x.status !== "annulee").reduce((t, x) => t + (+x.amount || 0), 0), open = openClients.has(c.id);
       return `<div class="wcu-card"><div class="wcu-row"><div class="wcu-grow"><b>${esc(c.name)}</b>${c.blacklisted ? ' <span class="wcu-tag no">Liste noire</span>' : ""}<div class="wcu-sub">📞 ${esc(c.phone)} · ${esc(c.idNumber)} · ${esc(c.city)}</div></div>
