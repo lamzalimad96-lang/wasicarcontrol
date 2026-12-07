@@ -1,0 +1,50 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Administrateur initial : doit correspondre à ADMIN_EMAILS dans index.html
+    function isBootAdmin() {
+      return request.auth != null && request.auth.token.email in ['lamzalimad18@gmail.com', 'wasicar@wasicar.app'];
+    }
+    function hasProfile() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+    function me() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+    function isAdmin() {
+      return isBootAdmin()
+        || (hasProfile() && me().get('role', '') == 'admin' && me().get('active', true) != false);
+    }
+    function isActive() {
+      return isAdmin() || (hasProfile() && me().get('active', true) != false);
+    }
+    function canWrite() {
+      return isAdmin() || (isActive() && me().get('write', false) == true);
+    }
+
+    // Utilisateurs de l'application : chacun lit son profil, seul l'admin gère les comptes
+    match /users/{uid} {
+      allow read: if request.auth != null && (request.auth.uid == uid || isAdmin());
+      allow write: if isAdmin();
+    }
+
+    // Méta-données : la liste des employés est réservée à l'admin en écriture
+    match /meta/{docId} {
+      allow read: if isActive();
+      allow write: if isAdmin() || (canWrite() && docId != 'employees');
+    }
+
+    // Données métier
+    match /vehicles/{id}     { allow read: if isActive(); allow write: if canWrite(); }
+    match /clients/{id}      { allow read: if isActive(); allow write: if canWrite(); }
+    match /reservations/{id} { allow read: if isActive(); allow write: if canWrite(); }
+    match /payments/{id}     { allow read: if isActive(); allow write: if canWrite(); }
+    match /log/{id}          { allow read: if isActive(); allow write: if canWrite(); }
+    match /photos/{id}       { allow read: if isActive(); allow write: if canWrite(); }
+
+    // Tout le reste est interdit
+    match /{document=**} { allow read, write: if false; }
+  }
+}
