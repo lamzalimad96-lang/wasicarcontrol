@@ -417,16 +417,17 @@ function applyRemote() {
 }
 function listen() {
   unsub.forEach(f => f()); unsub = []; ready.meta = false; ARR.forEach(c => { ready[c] = false; });
-  ARR.forEach(c => unsub.push(onSnapshot(collection(db, c), snap => {
+  const wasEmpty = {};
+  ARR.forEach(c => unsub.push(onSnapshot(collection(db, c), { includeMetadataChanges: true }, snap => {
     if (snap.metadata.hasPendingWrites) return;
-    if (snap.empty && (snap.metadata.fromCache || !seeded)) return;
+    if (snap.empty && (snap.metadata.fromCache || !seeded)) { wasEmpty[c] = true; return; }
     const all = snap.docs.map(d => d.data()), rows = all.filter(VALID[c]); if (rows.length < all.length) status("⚠️ " + (all.length - rows.length) + " document(s) invalide(s) ignoré(s) dans « " + c + " »", true);
     rows.sort((a, b) => ASC[c] ? (a._t || 0) - (b._t || 0) : (b._t || 0) - (a._t || 0));
     last[c] = {}; tmap[c] = {};
     remote[c] = rows.map(r => { const { _t, ...o } = r; last[c][o.id] = JSON.stringify(o); tmap[c][o.id] = _t || 0; return o; });
     ready[c] = true; applyRemote();
   }, e => status("⚠️ " + c + " : " + ((e && e.code) || "erreur")))));
-  unsub.push(onSnapshot(collection(db, "meta"), snap => {
+  unsub.push(onSnapshot(collection(db, "meta"), { includeMetadataChanges: true }, snap => {
     if (snap.metadata.hasPendingWrites) return;
     if (snap.empty && (snap.metadata.fromCache || !seeded)) return;
     let sChanged = false;
@@ -434,6 +435,8 @@ function listen() {
     if (sChanged) { sChanged = false; applySettings(); }
     ready.meta = true; applyRemote();
   }, e => status("⚠️ meta : " + ((e && e.code) || "erreur"))));
+  const tid = setTimeout(() => { let ch = false; ARR.forEach(c => { if (!ready[c] && wasEmpty[c]) { ready[c] = true; ch = true; } }); if (ch) applyRemote(); }, 8000);
+  unsub.push(() => clearTimeout(tid));
 }
 
 /* ----- application -> Firestore ----- */
@@ -994,7 +997,7 @@ function renderClients() {
   const r = document.getElementById("wc-clients-root"); if (!r || focusedIn(r)) return; injectCss();
   const L = S0(), q = clientQuery.trim().toLowerCase();
   const rows = (L.clients || []).filter(c => !c._stub && (!q || (c.name + " " + c.phone + " " + c.idNumber).toLowerCase().includes(q))).sort((a, b) => a.name.localeCompare(b.name));
-  r.innerHTML = `<div class="wcu-h"><h1>Clients</h1><button class="wcu-btn" data-c="add">＋ Ajouter un client</button></div><div class="wcu-f"><input type="text" id="cl-q" placeholder="Rechercher un nom, un numéro…" value="${esc(clientQuery)}"></div><p class="wcu-sub" style="margin:8px 0 14px">${rows.length} client(s). Ajoutez un client ici ou depuis une nouvelle réservation. <span style="opacity:.55">[version clients-dates 07/12]</span></p>` +
+  r.innerHTML = `<div class="wcu-h"><h1>Clients</h1><button class="wcu-btn" data-c="add">＋ Ajouter un client</button></div><div class="wcu-f"><input type="text" id="cl-q" placeholder="Rechercher un nom, un numéro…" value="${esc(clientQuery)}"></div><p class="wcu-sub" style="margin:8px 0 14px">${rows.length} client(s). Ajoutez un client ici ou depuis une nouvelle réservation. <span style="opacity:.55">[version clients-dates 07/12 · sync v2]</span></p>` +
     (rows.map(c => {
       const res = (L.reservations || []).filter(x => x.clientId === c.id).sort((a, b) => b.startDate.localeCompare(a.startDate)), total = res.filter(x => x.status !== "annulee").reduce((t, x) => t + (+x.amount || 0), 0), open = openClients.has(c.id);
       return `<div class="wcu-card"><div class="wcu-row"><div class="wcu-grow"><b>${esc(c.name)}</b>${c.blacklisted ? ' <span class="wcu-tag no">Liste noire</span>' : ""}<div class="wcu-sub">📞 ${esc(c.phone)} · ${esc(c.idNumber)} · ${esc(c.city)}</div><div class="wcu-sub">🪪 CIN délivrée le : ${c.idIssueDate ? fmtD(c.idIssueDate) : "non renseigné"} · 🚗 Permis délivré le : ${c.licenseIssueDate ? fmtD(c.licenseIssueDate) : "non renseigné"}</div></div>
