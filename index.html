@@ -435,7 +435,8 @@ function applyRemote() {
 }
 function listen() {
   unsub.forEach(f => f()); unsub = []; ready.meta = false; ARR.forEach(c => { ready[c] = false; });
-  ARR.forEach(c => unsub.push(onSnapshot(collection(db, c), snap => {
+  /* includeMetadataChanges : sans cela, une collection vide lue d'abord depuis le cache ne passait jamais « prête », et plus rien n'était envoyé à Firestore (corrigé le 15/12/2026) */
+  ARR.forEach(c => unsub.push(onSnapshot(collection(db, c), { includeMetadataChanges: true }, snap => {
     if (snap.metadata.hasPendingWrites) return;
     if (snap.empty && (snap.metadata.fromCache || !seeded)) return;
     const all = snap.docs.map(d => d.data()), rows = all.filter(VALID[c]); if (rows.length < all.length) status("⚠️ " + (all.length - rows.length) + " document(s) invalide(s) ignoré(s) dans « " + c + " »", true);
@@ -444,7 +445,7 @@ function listen() {
     remote[c] = rows.map(r => { const { _t, ...o } = r; last[c][o.id] = JSON.stringify(o); tmap[c][o.id] = _t || 0; return o; });
     ready[c] = true; applyRemote();
   }, e => status("⚠️ " + c + " : " + ((e && e.code) || "erreur")))));
-  unsub.push(onSnapshot(collection(db, "meta"), snap => {
+  unsub.push(onSnapshot(collection(db, "meta"), { includeMetadataChanges: true }, snap => {
     if (snap.metadata.hasPendingWrites) return;
     if (snap.empty && (snap.metadata.fromCache || !seeded)) return;
     let sChanged = false;
