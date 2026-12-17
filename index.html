@@ -779,14 +779,15 @@ async function lnShow(title, body, tag) {
 function lnAlerts(L) {
   const t = todayISO(), out = [], V = id => (L.vehicles || []).find(v => v.id === id), can = k => !window.wcCan || window.wcCan(k);
   const steps = [...new Set((settings.remindDays || [30, 15, 5, 1, 0]).map(Number).filter(x => x >= 0))].sort((a, b) => a - b);
-  if (can("operations") || can("reservations")) (L.reservations || []).forEach(r => {
+  /* notifications : uniquement la visite technique (demande du 17/12/2026) */
+  if (false) (L.reservations || []).forEach(r => {
     const who = nameOfClient(L, r.clientId) + " · " + vehLabel(V(r.vehicleId));
     if (r.status === "en_cours" && r.endDate < t) out.push({ id: "late:" + r.id + ":" + t, lv: 2, title: "🔴 Retour en retard (" + daysBetween(r.endDate, t) + " j)", body: r.ref + " · " + who });
     else if (r.status === "en_cours" && r.endDate === t) out.push({ id: "ret:" + r.id + ":" + t, lv: 1, title: "🚗 Retour prévu aujourd’hui", body: r.ref + " · " + who });
     if (r.status === "confirmee" && r.startDate === t) out.push({ id: "dep:" + r.id + ":" + t, lv: 1, title: "🔑 Sortie prévue aujourd’hui", body: r.ref + " · " + who });
   });
   if (can("flotte") || can("vehicules")) (L.vehicles || []).filter(v => !v._stub).forEach(v => {
-    [["insuranceExpiry", "Assurance"], ["inspectionExpiry", "Visite technique"]].forEach(([k, lb]) => {
+    [["inspectionExpiry", "Visite technique"]].forEach(([k, lb]) => {
       if (!v[k]) return; const d = daysBetween(t, v[k]);
       if (d < 0) { const wk = Math.floor(-d / 7); out.push({ id: k + ":" + v.id + ":" + v[k] + ":exp" + wk, lv: 2, title: "⛔ " + lb + " expirée", body: vehLabel(v) + " · depuis " + (-d) + " j" }); return; }
       const st = steps.find(x => d <= x); if (st == null) return;
@@ -832,9 +833,9 @@ function npOpen() {
     }
     const sub = await npSub(), perm0 = Notification.permission, on = perm0 === "granted" && lnOn();
     if (perm0 === "denied") body.innerHTML = "⛔ Les notifications sont <b>bloquées</b> pour ce site. Autorisez-les dans les réglages du navigateur (cadenas à côté de l’adresse) ou du téléphone (Réglages > Notifications > WASI CAR), puis réessayez.";
-    else if (on) body.innerHTML = "✅ Alertes <b>activées sur cet appareil</b> : retours en retard, sorties et retours du jour, fin d’assurance et de visite technique."
+    else if (on) body.innerHTML = "✅ Alertes <b>activées sur cet appareil</b> : visite technique qui arrive à échéance ou dépassée."
       + `<div style="margin-top:8px">• Quand l’application est ouverte : <b>oui</b></div><div>• Quand l’application est fermée : <b>${sub ? "oui" : "non"}</b>${sub ? "" : (srv ? " <span class=\"wcu-sub\">(" + esc(srv) + ")</span>" : "")}</div>`;
-    else body.innerHTML = "Activez les alertes pour être prévenu sur cet appareil : retours en retard, sorties et retours du jour, fin d’assurance et de visite technique.";
+    else body.innerHTML = "Activez les alertes pour être prévenu sur cet appareil : visite technique qui arrive à échéance ou dépassée.";
     btns.innerHTML = close + (on ? '<button class="wcu-btn g" data-t="1" style="flex:1">Tester</button><button class="wcu-btn r" data-d="1" style="flex:1">Désactiver</button>' : (perm0 === "denied" ? "" : '<button class="wcu-btn" data-e="1" style="flex:1">Activer</button>'));
   }
   m.addEventListener("click", async e => {
@@ -1292,7 +1293,7 @@ function renderSettings() {
   <div class="wcu-card"><b>Conditions générales du contrat</b><textarea id="s-terms" rows="6">${esc(s.terms)}</textarea></div>
   <div class="wcu-card"><b>Apparence et sécurité</b><label>Couleur principale</label><div class="wcu-row"><input type="color" id="s-accent" value="${esc(s.accent)}" style="width:70px;height:42px;padding:2px;flex:none"><button class="wcu-btn g" data-s="resetaccent">Couleur d’origine</button></div>
   ${n("s-idle", "Déconnexion automatique après inactivité", s.idleMin, "minutes, 0 = jamais")}</div>
-  <div class="wcu-card"><b>🔔 Alertes d’échéance (assurance et visite technique)</b><div class="wcu-sub">Alerte envoyée lorsqu’il reste ce nombre de jours avant la fin de l’assurance ou de la visite technique d’un véhicule : à l’ouverture de l’application, et chaque matin vers 8 h même application fermée si le service d’envoi est installé sur l’hébergement. Exemple : « 30, 15, 5, 1, 0 » (0 = le jour même). Chaque utilisateur active les notifications sur son téléphone avec le bouton 🔔 en bas de l’écran.</div>${field("s-remind", "Jours avant l’échéance (séparés par des virgules)", (s.remindDays || [30, 15, 5, 1, 0]).join(", "))}</div>${backupCard()}</div><div class="wcu-err" id="s-err"></div>`;
+  <div class="wcu-card"><b>🔔 Notifications : visite technique</b><div class="wcu-sub">Les notifications du téléphone concernent uniquement la visite technique. Une notification est envoyée lorsqu’il reste ce nombre de jours avant la fin de la visite technique d’un véhicule, puis une fois par semaine si elle est dépassée : à l’ouverture de l’application, et chaque matin vers 8 h même application fermée si le service d’envoi est installé sur l’hébergement. Exemple : « 30, 15, 5, 1, 0 » (0 = le jour même). Chaque utilisateur active les notifications sur son téléphone avec le bouton 🔔 en bas de l’écran.</div>${field("s-remind", "Jours avant l’échéance (séparés par des virgules)", (s.remindDays || [30, 15, 5, 1, 0]).join(", "))}</div>${backupCard()}</div><div class="wcu-err" id="s-err"></div>`;
 }
 const gv = id => (document.getElementById(id) || {}).value;
 function collectSettings() {
